@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>نينجا الفواكه - Ninja Fruit</title>
+    <!-- تضمين Tailwind CSS للتنسيق -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- تضمين مكتبات React و Babel لتشغيل الكود في ملف واحد -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #0f172a;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none;
+            user-select: none;
+        }
+        canvas {
+            touch-action: none;
+            display: block;
+        }
+        .font-arabic {
+            font-family: 'Cairo', sans-serif;
+        }
+    </style>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@700;900&display=swap" rel="stylesheet">
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@^19.2.4",
+    "react-dom/": "https://esm.sh/react-dom@^19.2.4/",
+    "react/": "https://esm.sh/react@^19.2.4/"
+  }
+}
+</script>
+<link rel="stylesheet" href="/index.css">
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef, useCallback } = React;
+
+        // --- الثوابت (Constants) ---
+        const GRAVITY = 0.15;
+        const SPAWN_RATE = 0.025;
+        const BOMB_CHANCE = 0.15;
+        const TIME_BONUS_CHANCE = 0.05;
+        const SLASH_LIFETIME = 150;
+        const FRUIT_TYPES = [
+            { emoji: '🍎', color: '#ff4d4d', radius: 35 },
+            { emoji: '🍊', color: '#ffa64d', radius: 35 },
+            { emoji: '🍉', color: '#4dff4d', radius: 45 },
+            { emoji: '🍍', color: '#ffff4d', radius: 40 },
+            { emoji: '🍓', color: '#ff4d88', radius: 25 },
+            { emoji: '🥝', color: '#a6ff4d', radius: 30 },
+            { emoji: '🥥', color: '#ffffff', radius: 40 },
+        ];
+        const BOMB_EMOJI = '💣';
+        const TIME_EMOJI = '⏳';
+        const GameState = { START: 0, PLAYING: 1, GAMEOVER: 2 };
+
+        // --- مكون محرك اللعبة (Game Canvas) ---
+        const GameCanvas = ({ gameState, setScore, setTimeRemaining, onGameOver }) => {
+            const canvasRef = useRef(null);
+            const requestRef = useRef();
+            const fruitsRef = useRef([]);
+            const slicedPartsRef = useRef([]);
+            const particlesRef = useRef([]);
+            const slashRef = useRef([]);
+            const isSlicing = useRef(false);
+
+            // إعداد أبعاد الكانفاس
+            useEffect(() => {
+                const handleResize = () => {
+                    if (canvasRef.current) {
+                        canvasRef.current.width = window.innerWidth;
+                        canvasRef.current.height = window.innerHeight;
+                    }
+                };
+                window.addEventListener('resize', handleResize);
+                handleResize();
+                return () => window.removeEventListener('resize', handleResize);
+            }, []);
+
+            const createParticles = (x, y, color, count = 10) => {
+                for (let i = 0; i < count; i++) {
+                    particlesRef.current.push({
+                        x, y,
+                        vx: (Math.random() - 0.5) * 8,
+                        vy: (Math.random() - 0.5) * 8,
+                        size: Math.random() * 4 + 2,
+                        color,
+                        life: 1.0
+                    });
+                }
+            };
+
+            const createFruit = useCallback(() => {
+                const canvas = canvasRef.current;
+                if (!canvas) return;
+
+                const x = Math.random() * (canvas.width - 100) + 50;
+                const y = canvas.height + 50;
+                const targetHeight = Math.random() * (canvas.height * 0.5) + (canvas.height * 0.1);
+                const vy = -Math.sqrt(2 * GRAVITY * (y - targetHeight));
+                const vx = (canvas.width / 2 - x) * 0.015 + (Math.random() - 0.5) * 2;
+                
+                const random = Math.random();
+                let type = 'fruit';
+                let typeData = FRUIT_TYPES[Math.floor(Math.random() * FRUIT_TYPES.length)];
+
+                if (random < BOMB_CHANCE) type = 'bomb';
+                else if (random < BOMB_CHANCE + TIME_BONUS_CHANCE) type = 'time';
+
+                fruitsRef.current.push({
+                    id: Math.random().toString(36).substr(2, 9),
+                    x, y, vx, vy,
+                    radius: type === 'bomb' ? 30 : type === 'time' ? 25 : typeData.radius,
+                    color: type === 'bomb' ? '#000000' : type === 'time' ? '#3b82f6' : typeData.color,
+                    emoji: type === 'bomb' ? BOMB_EMOJI : type === 'time' ? TIME_EMOJI : typeData.emoji,
+                    isSliced: false,
+                    type,
+                    rotation: Math.random() * Math.PI * 2,
+                    rotationSpeed: (Math.random() - 0.5) * 0.1,
+                });
+            }, []);
+
+            const sliceFruit = (fruit) => {
+                if (fruit.isSliced) return;
+                fruit.isSliced = true;
+
+                if (fruit.type === 'bomb') {
+                    setScore(prev => Math.max(0, prev - 10));
+                    createParticles(fruit.x, fruit.y, '#ffffff', 30);
+                    createParticles(fruit.x, fruit.y, '#000000', 30);
+                } else if (fruit.type === 'time') {
+                    setTimeRemaining(prev => prev + 5);
+                    createParticles(fruit.x, fruit.y, '#3b82f6', 20);
+                } else {
+                    setScore(prev => prev + 1);
+                    createParticles(fruit.x, fruit.y, fruit.color, 15);
+                    
+                    const sideVx = 2 + Math.random() * 2;
+                    ['left', 'right'].forEach(side => {
+                        slicedPartsRef.current.push({
+                            x: fruit.x, y: fruit.y,
+                            vx: side === 'left' ? fruit.vx - sideVx : fruit.vx + sideVx,
+                            vy: fruit.vy,
+                            rotation: fruit.rotation,
+                            rotationSpeed: side === 'left' ? fruit.rotationSpeed - 0.05 : fruit.rotationSpeed + 0.05,
+                            emoji: fruit.emoji,
+                            opacity: 1,
+                            side
+                        });
+                    });
+                }
+            };
+
+            const update = useCallback(() => {
+                const canvas = canvasRef.current;
+                if (!canvas || gameState !== GameState.PLAYING) return;
+
+                if (Math.random() < SPAWN_RATE) createFruit();
+
+                fruitsRef.current = fruitsRef.current.filter(fruit => {
+                    fruit.x += fruit.vx;
+                    fruit.y += fruit.vy;
+                    fruit.vy += GRAVITY;
+                    fruit.rotation += fruit.rotationSpeed;
+
+                    if (!fruit.isSliced && slashRef.current.length >= 2) {
+                        for (let i = 0; i < slashRef.current.length - 1; i++) {
+                            const p1 = slashRef.current[i];
+                            const p2 = slashRef.current[i + 1];
+                            const d2 = (p2.x - p1.x) ** 2 + (p2.y - p1.y) ** 2;
+                            if (d2 === 0) continue;
+                            let t = ((fruit.x - p1.x) * (p2.x - p1.x) + (fruit.y - p1.y) * (p2.y - p1.y)) / d2;
+                            t = Math.max(0, Math.min(1, t));
+                            const dist = Math.sqrt((fruit.x - (p1.x + t * (p2.x - p1.x))) ** 2 + (fruit.y - (p1.y + t * (p2.y - p1.y))) ** 2);
+                            if (dist < fruit.radius) {
+                                sliceFruit(fruit);
+                                break;
+                            }
+                        }
+                    }
+                    return fruit.y < canvas.height + 100;
+                });
+
+                slicedPartsRef.current = slicedPartsRef.current.filter(part => {
+                    part.x += part.vx; part.y += part.vy; part.vy += GRAVITY;
+                    part.rotation += part.rotationSpeed; part.opacity -= 0.01;
+                    return part.opacity > 0;
+                });
+
+                particlesRef.current = particlesRef.current.filter(p => {
+                    p.x += p.vx; p.y += p.vy; p.vy += GRAVITY * 0.5; p.life -= 0.02;
+                    return p.life > 0;
+                });
+
+                const now = Date.now();
+                slashRef.current = slashRef.current.filter(p => now - p.time < SLASH_LIFETIME);
+
+                draw();
+                requestRef.current = requestAnimationFrame(update);
+            }, [gameState, createFruit]);
+
+            const draw = () => {
+                const canvas = canvasRef.current;
+                const ctx = canvas?.getContext('2d');
+                if (!ctx) return;
+
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+                particlesRef.current.forEach(p => {
+                    ctx.globalAlpha = p.life;
+                    ctx.fillStyle = p.color;
+                    ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+                });
+
+                slicedPartsRef.current.forEach(part => {
+                    ctx.save(); ctx.translate(part.x, part.y); ctx.rotate(part.rotation); ctx.globalAlpha = part.opacity;
+                    ctx.font = `60px Arial`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                    ctx.beginPath();
+                    if (part.side === 'left') ctx.rect(-60, -60, 60, 120);
+                    else ctx.rect(0, -60, 60, 120);
+                    ctx.clip(); ctx.fillText(part.emoji, 0, 0); ctx.restore();
+                });
+
+                ctx.globalAlpha = 1.0;
+                fruitsRef.current.forEach(fruit => {
+                    if (fruit.isSliced) return;
+                    ctx.save(); ctx.translate(fruit.x, fruit.y); ctx.rotate(fruit.rotation);
+                    ctx.font = `${fruit.radius * 1.8}px Arial`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                    ctx.shadowBlur = 10; ctx.shadowColor = 'rgba(0,0,0,0.5)';
+                    ctx.fillText(fruit.emoji, 0, 0); ctx.restore();
+                });
+
+                if (slashRef.current.length > 1) {
+                    ctx.lineCap = 'round';
+                    for (let i = 1; i < slashRef.current.length; i++) {
+                        const p = slashRef.current[i];
+                        const age = (Date.now() - p.time) / SLASH_LIFETIME;
+                        ctx.beginPath();
+                        ctx.moveTo(slashRef.current[i-1].x, slashRef.current[i-1].y);
+                        ctx.lineWidth = 10 * (1 - age);
+                        ctx.strokeStyle = `rgba(255, 255, 255, ${0.8 * (1 - age)})`;
+                        ctx.lineTo(p.x, p.y);
+                        ctx.stroke();
+                    }
+                }
+            };
+
+            useEffect(() => {
+                if (gameState === GameState.PLAYING) requestRef.current = requestAnimationFrame(update);
+                else cancelAnimationFrame(requestRef.current);
+                return () => cancelAnimationFrame(requestRef.current);
+            }, [gameState, update]);
+
+            const handlePointerMove = (e) => {
+                if (!isSlicing.current) return;
+                const rect = canvasRef.current?.getBoundingClientRect();
+                if (rect) {
+                    const x = (e.clientX || e.touches?.[0]?.clientX) - rect.left;
+                    const y = (e.clientY || e.touches?.[0]?.clientY) - rect.top;
+                    slashRef.current.push({ x, y, time: Date.now() });
+                }
+            };
+
+            return (
+                <canvas
+                    ref={canvasRef}
+                    onPointerDown={() => { isSlicing.current = true; slashRef.current = []; }}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={() => isSlicing.current = false}
+                    onPointerLeave={() => isSlicing.current = false}
+                    className="w-full h-full cursor-crosshair"
+                />
+            );
+        };
+
+        // --- المكون الرئيسي (App) ---
+        const App = () => {
+            const [gameState, setGameState] = useState(GameState.START);
+            const [score, setScore] = useState(0);
+            const [highScore, setHighScore] = useState(0);
+            const [timeRemaining, setTimeRemaining] = useState(60);
+
+            useEffect(() => {
+                const saved = localStorage.getItem('ninja_fruit_highscore');
+                if (saved) setHighScore(parseInt(saved, 10));
+            }, []);
+
+            useEffect(() => {
+                if (score > highScore) {
+                    setHighScore(score);
+                    localStorage.setItem('ninja_fruit_highscore', score.toString());
+                }
+            }, [score]);
+
+            useEffect(() => {
+                let timer;
+                if (gameState === GameState.PLAYING && timeRemaining > 0) {
+                    timer = setInterval(() => setTimeRemaining(t => t - 1), 1000);
+                } else if (timeRemaining === 0) {
+                    setGameState(GameState.GAMEOVER);
+                }
+                return () => clearInterval(timer);
+            }, [gameState, timeRemaining]);
+
+            const startGame = () => {
+                setScore(0);
+                setTimeRemaining(60);
+                setGameState(GameState.PLAYING);
+            };
+
+            return (
+                <div className="relative w-full h-screen bg-slate-900 overflow-hidden font-arabic select-none">
+                    {/* HUD */}
+                    <div className="absolute top-0 left-0 right-0 p-6 flex justify-between items-start pointer-events-none z-20">
+                        <div className="text-white">
+                            <div className="text-4xl font-black drop-shadow-lg">
+                                <span className="text-yellow-400">النتيجة:</span> {score}
+                            </div>
+                            <div className="text-slate-400 text-sm font-bold opacity-80">
+                                أفضل نتيجة: {highScore}
+                            </div>
+                        </div>
+                        <div className={`text-5xl font-black ${timeRemaining < 10 ? 'text-red-500 animate-pulse' : 'text-white'}`}>
+                            {timeRemaining}ث
+                        </div>
+                    </div>
+
+                    <GameCanvas 
+                        gameState={gameState} 
+                        setScore={setScore} 
+                        setTimeRemaining={setTimeRemaining}
+                        onGameOver={() => setGameState(GameState.GAMEOVER)}
+                    />
+
+                    {/* القوائم */}
+                    {gameState === GameState.START && (
+                        <div className="absolute inset-0 bg-black/70 flex flex-col items-center justify-center z-30 p-6 text-center">
+                            <h1 className="text-7xl md:text-9xl font-black text-white mb-4 italic tracking-tighter">
+                                نينجا <span className="text-red-500">الفواكه</span>
+                            </h1>
+                            <p className="text-slate-300 text-xl mb-10 max-w-md">
+                                قطع الفواكه، تجنب القنابل، وكن الأسرع!
+                            </p>
+                            <button 
+                                onClick={startGame}
+                                className="px-16 py-5 bg-red-600 hover:bg-red-500 text-white font-black text-3xl rounded-full transition-all transform hover:scale-105 shadow-2xl"
+                            >
+                                ابدأ اللعب
+                            </button>
+                        </div>
+                    )}
+
+                    {gameState === GameState.GAMEOVER && (
+                        <div className="absolute inset-0 bg-red-950/90 flex flex-col items-center justify-center z-30 p-6 text-center backdrop-blur-md">
+                            <h2 className="text-6xl font-black text-white mb-4">انتهى الوقت!</h2>
+                            <div className="text-white text-2xl mb-10">
+                                نتيجتك: <span className="text-yellow-400 text-5xl font-black">{score}</span>
+                                {score >= highScore && score > 0 && <div className="text-green-400 mt-4 text-sm animate-bounce">رقم قياسي جديد! 🏆</div>}
+                            </div>
+                            <button 
+                                onClick={startGame}
+                                className="px-16 py-5 bg-white text-slate-900 font-black text-3xl rounded-full transition-all transform hover:scale-105 shadow-2xl"
+                            >
+                                العب مرة أخرى
+                            </button>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+<script type="module" src="/index.tsx"></script>
+</body>
+</html>
